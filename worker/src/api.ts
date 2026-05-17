@@ -75,12 +75,21 @@ async function handleTestSummary(url: URL, env: Env): Promise<Response> {
   }
 
   const md = buildSummaryMarkdown(loc, byDate, new Date());
-  await pushNtfy(env.NTFY_BASE_URL, `${loc.ntfy_topic_base}-summary`, md, {
-    title: `${loc.name}: test summary`,
-    tags: ["test_tube"],
-  });
+  let ntfyStatus = "ok";
+  try {
+    await pushNtfy(env.NTFY_BASE_URL, `${loc.ntfy_topic_base}-summary`, md, {
+      title: `${loc.name}: test summary`,
+      tags: ["test_tube"],
+    });
+  } catch (err) {
+    ntfyStatus = err instanceof Error ? err.message : String(err);
+  }
 
   return new Response(md, {
-    headers: { "content-type": "text/markdown; charset=utf-8", ...CORS },
+    headers: {
+      "content-type": "text/markdown; charset=utf-8",
+      "x-ntfy-status": ntfyStatus,
+      ...CORS,
+    },
   });
 }

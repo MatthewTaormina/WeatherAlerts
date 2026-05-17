@@ -23,25 +23,60 @@ const parser = new XMLParser({
   parseTagValue: true,
 });
 
-export function buildFeedUrl(base: string, province: string, siteCode: string): string {
-  // e.g. https://dd.weather.gc.ca/citypage_weather/xml/ON/s0000458_e.xml
-  // EC datamart uses 's0000xxx' style ids; the user-facing 'on-118' maps via the
-  // siteList file. For now we accept whatever id format the caller stores and
-  // assume it's the datamart filename (e.g. 's0000458') OR the city code variant.
-  return `${base}/${province.toUpperCase()}/${siteCode}_e.xml`;
-}
-
+// The EC datamart is a "hot folder" structure: each UTC hour, files are dropped
+// into /today/citypage_weather/<PROV>/<HH>/ with timestamped filenames:
+//   <YYYYMMDD>T<HHMMSS.sss>Z_MSC_CitypageWeather_<SITE>_en.xml
+// There is no stable per-site URL — we list the directory, pick the latest
+// matching file, and fall back to the previous hour if the current one is empty
+// (uploads can lag a few minutes after the hour rolls over).
 export async function fetchForecast(
   base: string,
   province: string,
   siteCode: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<SiteForecast> {
-  const url = buildFeedUrl(base, province, siteCode);
-  const res = await fetchImpl(url, { headers: { "user-agent": "WeatherAlerts/0.1" } });
-  if (!res.ok) throw new Error(`EC fetch ${url} -> ${res.status}`);
-  const xml = await res.text();
-  return parseForecast(xml, siteCode);
+  const prov = province.toUpperCase();
+  const now = new Date();
+
+  for (let offset = 0; offset < 3; offset++) {
+    const at = new Date(now.getTime() - offset * 60 * 60 * 1000);
+    const hh = at.toISOString().slice(11, 13);
+    const dirUrl = `${base}/${prov}/${hh}/`;
+    const filename = await findLatestFilename(dirUrl, siteCode, fetchImpl);
+    if (!filename) continue;
+    const fileUrl = `${dirUrl}${filename}`;
+    const res = await fetchImpl(fileUrl, { headers: { "user-agent": "WeatherAlerts/0.1" } });
+    if (!res.ok) continue;
+    const xml = await res.text();
+    return parseForecast(xml, siteCode);
+  }
+
+  throw new Error(`EC: no forecast found for ${prov}/${siteCode} in last 3 hours`);
+}
+
+async function findLatestFilename(
+  dirUrl: string,
+  siteCode: string,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  const res = await fetchImpl(dirUrl, { headers: { "user-agent": "WeatherAlerts/0.1" } });
+  if (!res.ok) return null;
+  const html = await res.text();
+  // Match: href="20260517T160057.972Z_MSC_CitypageWeather_s0000710_en.xml"
+  const pattern = new RegExp(
+    `href="(\\d{8}T\\d{6}\\.\\d{3}Z_MSC_CitypageWeather_${escapeRegex(siteCode)}_en\\.xml)"`,
+    "g",
+  );
+  const matches: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = pattern.exec(html)) !== null) matches.push(m[1]!);
+  if (!matches.length) return null;
+  matches.sort();
+  return matches[matches.length - 1]!;
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export function parseForecast(xml: string, siteCode: string): SiteForecast {

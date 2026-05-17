@@ -1,0 +1,23 @@
+{
+  "name": "weatheralerts-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "migrate:local": "wrangler d1 migrations apply weather_alerts --local",
+    "migrate:remote": "wrangler d1 migrations apply weather_alerts --remote"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^4.5.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.5.0",
+    "@cloudflare/workers-types": "^4.20250101.0",
+    "typescript": "^5.4.0",
+    "vitest": "^2.0.0",
+    "wrangler": "^3.90.0"
+  }
+}

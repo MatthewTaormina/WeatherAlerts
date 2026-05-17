@@ -1,0 +1,22 @@
+name = "weatheralerts"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[triggers]
+crons = ["0 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "weather_alerts"
+database_id = "REPLACE_WITH_D1_ID_AFTER_wrangler_d1_create"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "ARCHIVE"
+bucket_name = "weather-archive"
+
+[vars]
+NTFY_BASE_URL = "https://ntfy.sh"
+EC_DATAMART_BASE = "https://dd.weather.gc.ca/citypage_weather/xml"
+SNAPSHOT_RETENTION_DAYS = "14"

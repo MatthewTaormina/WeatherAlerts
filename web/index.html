@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>WeatherAlerts — subscribe</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main>
+      <h1>WeatherAlerts</h1>
+      <p>
+        Pick a city and tap a topic to subscribe via the
+        <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a> web or mobile app.
+      </p>
+      <div id="status">Loading…</div>
+      <table id="matrix" hidden>
+        <thead>
+          <tr>
+            <th>City</th>
+            <th>Daily summary</th>
+            <th>Frost</th>
+            <th>Rain</th>
+            <th>Snow</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>

@@ -78,12 +78,20 @@ async function processLocation(env: Env, loc: LocationRow): Promise<void> {
   if (now.getTime() - lastMs >= SUMMARY_INTERVAL_MS) {
     const freshByDate = new Map(snapshots.map((s) => [s.forecast_date, s]));
     const md = buildSummaryMarkdown(loc, freshByDate, now);
-    const key = r2Key(loc.id, now);
-    await env.ARCHIVE.put(key, md, { httpMetadata: { contentType: "text/markdown" } });
-    await pushNtfy(env.NTFY_BASE_URL, `${loc.ntfy_topic_base}-summary`, `Daily summary: ${key}`, {
-      title: `${loc.name}: daily summary`,
-      tags: ["page_facing_up"],
-    });
+    if (env.ARCHIVE) {
+      const key = r2Key(loc.id, now);
+      await env.ARCHIVE.put(key, md, { httpMetadata: { contentType: "text/markdown" } });
+      await pushNtfy(env.NTFY_BASE_URL, `${loc.ntfy_topic_base}-summary`, `Daily summary: ${key}`, {
+        title: `${loc.name}: daily summary`,
+        tags: ["page_facing_up"],
+      });
+    } else {
+      // R2 not configured: push the summary body directly so subscribers still see it.
+      await pushNtfy(env.NTFY_BASE_URL, `${loc.ntfy_topic_base}-summary`, md, {
+        title: `${loc.name}: daily summary`,
+        tags: ["page_facing_up"],
+      });
+    }
     await setLastSummary(env.DB, loc.id, nowIso);
   }
 

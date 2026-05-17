@@ -1,4 +1,4 @@
-name = "weatheralerts"
+name = "weather-alerts-canada"
 main = "src/index.ts"
 compatibility_date = "2026-01-01"
 compatibility_flags = ["nodejs_compat"]
@@ -9,12 +9,15 @@ crons = ["0 * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "weather_alerts"
-database_id = "REPLACE_WITH_D1_ID_AFTER_wrangler_d1_create"
+database_id = "8e970b00-6d63-4c68-a3bc-b0569bb6bfbe"
 migrations_dir = "migrations"
 
-[[r2_buckets]]
-binding = "ARCHIVE"
-bucket_name = "weather-archive"
+# R2 binding is commented out until R2 is enabled on the account and the
+# 'weather-archive' bucket is created. Re-enable both lines and redeploy
+# to turn on the 24h Markdown summary archive.
+# [[r2_buckets]]
+# binding = "ARCHIVE"
+# bucket_name = "weather-archive"
 
 [vars]
 NTFY_BASE_URL = "https://ntfy.sh"

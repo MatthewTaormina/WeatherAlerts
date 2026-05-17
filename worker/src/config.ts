@@ -10,8 +10,9 @@ export type EventType = "frost" | "rain" | "snow";
 
 export interface Env {
   DB: D1Database;
-  ARCHIVE: R2Bucket;
+  ARCHIVE?: R2Bucket;
   NTFY_BASE_URL: string;
   EC_DATAMART_BASE: string;
   SNAPSHOT_RETENTION_DAYS: string;
+  ADMIN_TOKEN?: string;
 }

@@ -10,6 +10,12 @@ export interface DailyForecast {
   rain_pop: number;  // max probability of rain across periods on this day, 0-100
   snow_pop: number;  // max probability of snow across periods on this day, 0-100
   frost_predicted: boolean;
+  humidex: number | null;
+  wind_chill: number | null;
+  humidity_pct: number | null;
+  wind_kph: number | null;
+  wind_gust_kph: number | null;
+  wind_dir: string | null;
   text_summary: string;
 }
 
@@ -18,6 +24,11 @@ export interface HourlyForecast {
   temp_c: number | null;
   lop_pct: number;        // 0-100
   condition: string;
+  humidex: number | null;
+  wind_chill: number | null;
+  wind_kph: number | null;
+  wind_gust_kph: number | null;
+  wind_dir: string | null;
 }
 
 export interface SiteForecast {
@@ -158,6 +169,28 @@ export function parseForecast(
       if (isRain) existing.rain_pop = Math.max(existing.rain_pop, pop);
     }
 
+    // humidex / windChill / humidity — pick the larger value across periods for the day.
+    const humidex = numOrNull(fc?.humidex?.calculated?.["#text"] ?? fc?.humidex?.calculated);
+    if (humidex != null) existing.humidex = Math.max(existing.humidex ?? -Infinity, humidex);
+    const windChill = numOrNull(fc?.windChill?.calculated?.["#text"] ?? fc?.windChill?.calculated);
+    if (windChill != null) existing.wind_chill = Math.min(existing.wind_chill ?? Infinity, windChill);
+    const humidity = numOrNull(fc?.relativeHumidity?.["#text"] ?? fc?.relativeHumidity);
+    if (humidity != null) existing.humidity_pct = Math.round(humidity);
+
+    // winds: <winds><wind index="1|2" rank="major">...</wind></winds>
+    const windEntries = arrayify(fc?.winds?.wind);
+    for (const w of windEntries) {
+      const speed = numOrNull(w?.speed?.["#text"] ?? w?.speed);
+      if (speed == null) continue;
+      if (existing.wind_kph == null || speed > existing.wind_kph) {
+        existing.wind_kph = Math.round(speed);
+        const gust = numOrNull(w?.gust?.["#text"] ?? w?.gust);
+        existing.wind_gust_kph = gust != null && gust > 0 ? Math.round(gust) : null;
+        const dir = String(w?.direction?.["#text"] ?? w?.direction ?? "").trim();
+        existing.wind_dir = dir || null;
+      }
+    }
+
     // textSummary often hints at frost ("frost advisory", "patchy frost", "risk of frost")
     const textSummary = String(fc?.textSummary ?? "");
     if (textSummary) existing.text_summary = (existing.text_summary + " " + textSummary).trim();
@@ -183,7 +216,22 @@ export function parseForecast(
     const temp_c = numOrNull(h?.temperature?.["#text"] ?? h?.temperature);
     const lop = numOrNull(h?.lop?.["#text"] ?? h?.lop) ?? 0;
     const condition = String(h?.condition ?? "");
-    hours.push({ valid_at, temp_c, lop_pct: Math.max(0, Math.min(100, Math.round(lop))), condition });
+    const humidex = numOrNull(h?.humidex?.["#text"] ?? h?.humidex);
+    const wind_chill = numOrNull(h?.windChill?.["#text"] ?? h?.windChill);
+    const speed = numOrNull(h?.wind?.speed?.["#text"] ?? h?.wind?.speed);
+    const gust = numOrNull(h?.wind?.gust?.["#text"] ?? h?.wind?.gust);
+    const direction = String(h?.wind?.direction?.["#text"] ?? h?.wind?.direction ?? "").trim();
+    hours.push({
+      valid_at,
+      temp_c,
+      lop_pct: Math.max(0, Math.min(100, Math.round(lop))),
+      condition,
+      humidex,
+      wind_chill,
+      wind_kph: speed != null ? Math.round(speed) : null,
+      wind_gust_kph: gust != null && gust > 0 ? Math.round(gust) : null,
+      wind_dir: direction || null,
+    });
   }
   hours.sort((a, b) => a.valid_at.localeCompare(b.valid_at));
 
@@ -205,6 +253,12 @@ function emptyDay(forecast_date: string): DailyForecast {
     rain_pop: 0,
     snow_pop: 0,
     frost_predicted: false,
+    humidex: null,
+    wind_chill: null,
+    humidity_pct: null,
+    wind_kph: null,
+    wind_gust_kph: null,
+    wind_dir: null,
     text_summary: "",
   };
 }

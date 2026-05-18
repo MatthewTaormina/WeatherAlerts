@@ -20,6 +20,12 @@ export interface SnapshotRow {
   rain_pop: number;
   snow_pop: number;
   frost_predicted: boolean;
+  humidex: number | null;
+  wind_chill: number | null;
+  humidity_pct: number | null;
+  wind_kph: number | null;
+  wind_gust_kph: number | null;
+  wind_dir: string | null;
 }
 
 export interface HourlySnapshotRow {
@@ -28,6 +34,11 @@ export interface HourlySnapshotRow {
   temp_c: number | null;
   lop_pct: number;
   condition: string;
+  humidex: number | null;
+  wind_chill: number | null;
+  wind_kph: number | null;
+  wind_gust_kph: number | null;
+  wind_dir: string | null;
 }
 
 // ---------- locations ----------
@@ -50,7 +61,8 @@ export async function latestSnapshotsByDate(
   const { results } = await db
     .prepare(
       `SELECT location_id, forecast_date, high_temp, low_temp, rain_mm, snow_cm,
-              rain_pop, snow_pop, frost_predicted
+              rain_pop, snow_pop, frost_predicted,
+              humidex, wind_chill, humidity_pct, wind_kph, wind_gust_kph, wind_dir
        FROM forecast_snapshots
        WHERE location_id = ?1
          AND id IN (
@@ -76,8 +88,9 @@ export async function insertSnapshots(
   const stmt = db.prepare(
     `INSERT INTO forecast_snapshots
        (location_id, fetched_at, forecast_date, high_temp, low_temp, rain_mm, snow_cm,
-        rain_pop, snow_pop, frost_predicted)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+        rain_pop, snow_pop, frost_predicted,
+        humidex, wind_chill, humidity_pct, wind_kph, wind_gust_kph, wind_dir)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`,
   );
   await db.batch(
     rows.map((r) =>
@@ -92,6 +105,12 @@ export async function insertSnapshots(
         Math.round(r.rain_pop),
         Math.round(r.snow_pop),
         r.frost_predicted ? 1 : 0,
+        r.humidex,
+        r.wind_chill,
+        r.humidity_pct,
+        r.wind_kph,
+        r.wind_gust_kph,
+        r.wind_dir,
       ),
     ),
   );
@@ -123,12 +142,25 @@ export async function insertHourlySnapshots(
   if (!rows.length) return;
   const stmt = db.prepare(
     `INSERT INTO hourly_snapshots
-       (location_id, fetched_at, valid_at, temp_c, lop_pct, condition)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+       (location_id, fetched_at, valid_at, temp_c, lop_pct, condition,
+        humidex, wind_chill, wind_kph, wind_gust_kph, wind_dir)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
   );
   await db.batch(
     rows.map((r) =>
-      stmt.bind(r.location_id, fetchedAt, r.valid_at, r.temp_c, r.lop_pct, r.condition),
+      stmt.bind(
+        r.location_id,
+        fetchedAt,
+        r.valid_at,
+        r.temp_c,
+        r.lop_pct,
+        r.condition,
+        r.humidex,
+        r.wind_chill,
+        r.wind_kph,
+        r.wind_gust_kph,
+        r.wind_dir,
+      ),
     ),
   );
 }
@@ -139,7 +171,8 @@ export async function latestHourlySnapshots(
 ): Promise<HourlySnapshotRow[]> {
   const { results } = await db
     .prepare(
-      `SELECT location_id, valid_at, temp_c, lop_pct, condition
+      `SELECT location_id, valid_at, temp_c, lop_pct, condition,
+              humidex, wind_chill, wind_kph, wind_gust_kph, wind_dir
        FROM hourly_snapshots
        WHERE location_id = ?1
          AND id IN (

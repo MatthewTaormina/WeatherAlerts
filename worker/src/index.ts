@@ -58,6 +58,12 @@ async function processLocation(env: Env, loc: LocationRow): Promise<void> {
     rain_pop: d.rain_pop,
     snow_pop: d.snow_pop,
     frost_predicted: d.frost_predicted,
+    humidex: d.humidex,
+    wind_chill: d.wind_chill,
+    humidity_pct: d.humidity_pct,
+    wind_kph: d.wind_kph,
+    wind_gust_kph: d.wind_gust_kph,
+    wind_dir: d.wind_dir,
   }));
   await insertSnapshots(env.DB, nowIso, dailyRows);
 
@@ -67,6 +73,11 @@ async function processLocation(env: Env, loc: LocationRow): Promise<void> {
     temp_c: h.temp_c,
     lop_pct: h.lop_pct,
     condition: h.condition,
+    humidex: h.humidex,
+    wind_chill: h.wind_chill,
+    wind_kph: h.wind_kph,
+    wind_gust_kph: h.wind_gust_kph,
+    wind_dir: h.wind_dir,
   }));
   await insertHourlySnapshots(env.DB, nowIso, hourlyRows);
 

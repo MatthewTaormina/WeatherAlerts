@@ -13,7 +13,18 @@ const loc: LocationRow = {
 };
 
 function hour(valid_at: string, temp_c: number, lop_pct: number, condition: string): HourlySnapshotRow {
-  return { location_id: loc.id, valid_at, temp_c, lop_pct, condition };
+  return {
+    location_id: loc.id,
+    valid_at,
+    temp_c,
+    lop_pct,
+    condition,
+    humidex: null,
+    wind_chill: null,
+    wind_kph: null,
+    wind_gust_kph: null,
+    wind_dir: null,
+  };
 }
 
 function day(d: string, hi: number, lo: number, rainPop = 0, rainMm = 0, frost = false): SnapshotRow {
@@ -27,6 +38,12 @@ function day(d: string, hi: number, lo: number, rainPop = 0, rainMm = 0, frost =
     rain_pop: rainPop,
     snow_pop: 0,
     frost_predicted: frost,
+    humidex: null,
+    wind_chill: null,
+    humidity_pct: null,
+    wind_kph: null,
+    wind_gust_kph: null,
+    wind_dir: null,
   };
 }
 

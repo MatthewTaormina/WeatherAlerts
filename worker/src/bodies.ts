@@ -27,9 +27,13 @@ function body1hr({ location, hourly, now }: BodyInputs): string {
   const next = nextNHours(hourly, now, 1);
   if (!next.length) return `**${location.name} — next 1 hour**\n_no hourly data_`;
   const h = next[0]!;
+  const parts: string[] = [`${hourLabel(h.valid_at, location.timezone)}: ${tempWithFeel(h.temp_c, h.humidex, h.wind_chill)}`];
+  parts.push(`${h.lop_pct}% precip`);
+  const w = windString(h.wind_kph, h.wind_gust_kph, h.wind_dir);
+  if (w) parts.push(w);
   return [
     `**${location.name} — next 1 hour**`,
-    `${hourLabel(h.valid_at, location.timezone)}: ${fmtTemp(h.temp_c)}, ${h.lop_pct}% precip`,
+    parts.join(", "),
     h.condition ? `_${h.condition}_` : "",
   ].filter(Boolean).join("\n");
 }
@@ -59,12 +63,23 @@ function hourlyWindow(
   const minT = temps.length ? Math.min(...temps) : null;
   const maxT = temps.length ? Math.max(...temps) : null;
   const maxLop = Math.max(...next.map((h) => h.lop_pct));
+  const maxWind = next.reduce((m, h) => Math.max(m, h.wind_kph ?? 0), 0);
+  const headlineParts: string[] = [`Temp ${fmtTemp(minT)}→${fmtTemp(maxT)}`, `max ${maxLop}% precip`];
+  if (maxWind > 0) headlineParts.push(`max wind ${maxWind} km/h`);
   const lines: string[] = [];
   lines.push(`**${location.name} — ${title}**`);
-  lines.push(`Temp ${fmtTemp(minT)}→${fmtTemp(maxT)} · max ${maxLop}% precip`);
+  lines.push(headlineParts.join(" · "));
   lines.push("");
   for (const h of next) {
-    lines.push(`- ${hourLabel(h.valid_at, location.timezone)}: ${fmtTemp(h.temp_c)} · ${h.lop_pct}% · ${h.condition || "—"}`);
+    const segs: string[] = [
+      hourLabel(h.valid_at, location.timezone),
+      tempWithFeel(h.temp_c, h.humidex, h.wind_chill),
+      `${h.lop_pct}%`,
+    ];
+    const w = windString(h.wind_kph, h.wind_gust_kph, h.wind_dir);
+    if (w) segs.push(w);
+    segs.push(h.condition || "—");
+    lines.push(`- ${segs[0]}: ${segs.slice(1).join(" · ")}`);
   }
   return lines.join("\n");
 }
@@ -119,17 +134,27 @@ function dayBlock(
   isToday: boolean,
 ): string {
   const label = isToday ? `Today (${date})` : `${weekday(date)} ${date}`;
-  const parts: string[] = [];
+  const line1: string[] = [];
   const t: string[] = [];
   if (s.high_temp != null) t.push(`High ${fmt(s.high_temp)}°C`);
   if (s.low_temp != null)  t.push(`Low ${fmt(s.low_temp)}°C`);
-  if (t.length) parts.push(t.join(" · "));
+  if (t.length) line1.push(t.join(" · "));
+  if (s.humidex != null) line1.push(`Humidex ${Math.round(s.humidex)}`);
+  if (s.wind_chill != null) line1.push(`Wind chill ${Math.round(s.wind_chill)}`);
+  if (s.humidity_pct != null) line1.push(`Humidity ${s.humidity_pct}%`);
+  const w = windString(s.wind_kph, s.wind_gust_kph, s.wind_dir);
+  if (w) line1.push(w);
+
+  const line2: string[] = [];
   const rs = precipString(s.rain_pop, s.rain_mm, "mm");
-  if (rs) parts.push(`Rain ${rs}`);
+  if (rs) line2.push(`Rain ${rs}`);
   const ss = precipString(s.snow_pop, s.snow_cm, "cm");
-  if (ss) parts.push(`Snow ${ss}`);
-  if (s.frost_predicted) parts.push("Frost expected");
-  return `**${label}**\n${parts.length ? parts.join(" · ") : "_no data_"}`;
+  if (ss) line2.push(`Snow ${ss}`);
+  if (s.frost_predicted) line2.push("Frost expected");
+
+  const lines = [line1.length ? line1.join(" · ") : "_no data_"];
+  if (line2.length) lines.push(line2.join(" · "));
+  return `**${label}**\n${lines.join("\n")}`;
 }
 
 // ---------- helpers ----------
@@ -152,6 +177,20 @@ function hourLabel(iso: string, timezone: string): string {
 
 function fmtTemp(t: number | null): string {
   return t == null ? "—" : `${Math.round(t)}°C`;
+}
+
+function tempWithFeel(t: number | null, humidex: number | null, windChill: number | null): string {
+  const base = fmtTemp(t);
+  const feel = humidex ?? windChill;
+  if (feel == null || t == null || Math.round(feel) === Math.round(t)) return base;
+  return `${base} (feels ${Math.round(feel)}°C)`;
+}
+
+function windString(speed: number | null, gust: number | null, dir: string | null): string {
+  if (speed == null || speed <= 0) return "";
+  const parts: string[] = [`Wind ${dir ?? ""} ${speed} km/h`.replace(/\s+/g, " ").trim()];
+  if (gust != null && gust > 0) parts.push(`gusts ${gust} km/h`);
+  return parts.join(", ");
 }
 
 function fmt(n: number): string {

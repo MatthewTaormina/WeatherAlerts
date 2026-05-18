@@ -1,21 +1,47 @@
-import type { ActiveAlertRow, SnapshotRow } from "./deltas.js";
-import type { EventType } from "./config.js";
+import type { TopicKey } from "./topics.js";
 
 export interface LocationRow {
-  id: string;              // slug, also primary key
+  id: string;
   name: string;
-  site_code: string;       // EC datamart site code, e.g. 's0000707'
+  site_code: string;
   ntfy_topic_base: string;
   province: string;
+  timezone: string;
   active: number;
 }
 
+export interface SnapshotRow {
+  location_id: string;
+  forecast_date: string;
+  high_temp: number | null;
+  low_temp: number | null;
+  rain_mm: number;
+  snow_cm: number;
+  rain_pop: number;
+  snow_pop: number;
+  frost_predicted: boolean;
+}
+
+export interface HourlySnapshotRow {
+  location_id: string;
+  valid_at: string;
+  temp_c: number | null;
+  lop_pct: number;
+  condition: string;
+}
+
+// ---------- locations ----------
+
 export async function listActiveLocations(db: D1Database): Promise<LocationRow[]> {
   const { results } = await db
-    .prepare("SELECT id, name, site_code, ntfy_topic_base, province, active FROM locations WHERE active = 1")
+    .prepare(
+      "SELECT id, name, site_code, ntfy_topic_base, province, timezone, active FROM locations WHERE active = 1",
+    )
     .all<LocationRow>();
   return results ?? [];
 }
+
+// ---------- daily forecast_snapshots ----------
 
 export async function latestSnapshotsByDate(
   db: D1Database,
@@ -23,7 +49,8 @@ export async function latestSnapshotsByDate(
 ): Promise<Map<string, SnapshotRow>> {
   const { results } = await db
     .prepare(
-      `SELECT location_id, forecast_date, high_temp, low_temp, rain_mm, snow_cm, frost_predicted
+      `SELECT location_id, forecast_date, high_temp, low_temp, rain_mm, snow_cm,
+              rain_pop, snow_pop, frost_predicted
        FROM forecast_snapshots
        WHERE location_id = ?1
          AND id IN (
@@ -40,18 +67,6 @@ export async function latestSnapshotsByDate(
   return map;
 }
 
-export async function openAlerts(db: D1Database, locationId: string): Promise<ActiveAlertRow[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT id, location_id, event_type, event_timestamp, last_notified_value
-       FROM active_alerts
-       WHERE location_id = ?1 AND status = 'active'`,
-    )
-    .bind(locationId)
-    .all<ActiveAlertRow>();
-  return results ?? [];
-}
-
 export async function insertSnapshots(
   db: D1Database,
   fetchedAt: string,
@@ -60,8 +75,9 @@ export async function insertSnapshots(
   if (!rows.length) return;
   const stmt = db.prepare(
     `INSERT INTO forecast_snapshots
-       (location_id, fetched_at, forecast_date, high_temp, low_temp, rain_mm, snow_cm, frost_predicted)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+       (location_id, fetched_at, forecast_date, high_temp, low_temp, rain_mm, snow_cm,
+        rain_pop, snow_pop, frost_predicted)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
   );
   await db.batch(
     rows.map((r) =>
@@ -73,56 +89,12 @@ export async function insertSnapshots(
         r.low_temp,
         r.rain_mm,
         r.snow_cm,
+        Math.round(r.rain_pop),
+        Math.round(r.snow_pop),
         r.frost_predicted ? 1 : 0,
       ),
     ),
   );
-}
-
-export async function insertAlert(
-  db: D1Database,
-  locationId: string,
-  eventType: EventType,
-  eventTimestamp: string,
-  value: string,
-  now: string,
-): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO active_alerts
-         (location_id, event_type, event_timestamp, last_notified_value, status, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?5)
-       ON CONFLICT(location_id, event_type, event_timestamp) WHERE status = 'active'
-       DO NOTHING`,
-    )
-    .bind(locationId, eventType, eventTimestamp, value, now)
-    .run();
-}
-
-export async function updateAlertValue(
-  db: D1Database,
-  alertId: number,
-  value: string,
-  now: string,
-): Promise<void> {
-  await db
-    .prepare(
-      `UPDATE active_alerts SET last_notified_value = ?1, updated_at = ?2 WHERE id = ?3`,
-    )
-    .bind(value, now, alertId)
-    .run();
-}
-
-export async function clearStaleAlerts(db: D1Database, locationId: string, now: string): Promise<void> {
-  // Mark alerts cleared once their event_timestamp is in the past.
-  await db
-    .prepare(
-      `UPDATE active_alerts
-         SET status = 'cleared', updated_at = ?2
-       WHERE location_id = ?1 AND status = 'active' AND event_timestamp < ?2`,
-    )
-    .bind(locationId, now)
-    .run();
 }
 
 export async function pruneOldSnapshots(
@@ -135,22 +107,92 @@ export async function pruneOldSnapshots(
     .prepare(`DELETE FROM forecast_snapshots WHERE location_id = ?1 AND fetched_at < ?2`)
     .bind(locationId, cutoff)
     .run();
+  await db
+    .prepare(`DELETE FROM hourly_snapshots WHERE location_id = ?1 AND fetched_at < ?2`)
+    .bind(locationId, cutoff)
+    .run();
 }
 
-export async function getLastSummary(db: D1Database, locationId: string): Promise<string | null> {
-  const row = await db
-    .prepare(`SELECT last_summary_uploaded FROM location_state WHERE location_id = ?1`)
+// ---------- hourly_snapshots ----------
+
+export async function insertHourlySnapshots(
+  db: D1Database,
+  fetchedAt: string,
+  rows: HourlySnapshotRow[],
+): Promise<void> {
+  if (!rows.length) return;
+  const stmt = db.prepare(
+    `INSERT INTO hourly_snapshots
+       (location_id, fetched_at, valid_at, temp_c, lop_pct, condition)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+  );
+  await db.batch(
+    rows.map((r) =>
+      stmt.bind(r.location_id, fetchedAt, r.valid_at, r.temp_c, r.lop_pct, r.condition),
+    ),
+  );
+}
+
+export async function latestHourlySnapshots(
+  db: D1Database,
+  locationId: string,
+): Promise<HourlySnapshotRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT location_id, valid_at, temp_c, lop_pct, condition
+       FROM hourly_snapshots
+       WHERE location_id = ?1
+         AND id IN (
+           SELECT MAX(id) FROM hourly_snapshots
+           WHERE location_id = ?1 GROUP BY valid_at
+         )
+       ORDER BY valid_at ASC`,
+    )
     .bind(locationId)
-    .first<{ last_summary_uploaded: string | null }>();
-  return row?.last_summary_uploaded ?? null;
+    .all<HourlySnapshotRow>();
+  return results ?? [];
 }
 
-export async function setLastSummary(db: D1Database, locationId: string, when: string): Promise<void> {
+// ---------- topic_state ----------
+
+export interface TopicStateRow {
+  location_id: string;
+  topic_key: TopicKey;
+  last_pushed_at: string | null;
+  last_fingerprint: string | null;
+}
+
+export async function getAllTopicState(
+  db: D1Database,
+  locationId: string,
+): Promise<Map<TopicKey, TopicStateRow>> {
+  const { results } = await db
+    .prepare(
+      `SELECT location_id, topic_key, last_pushed_at, last_fingerprint
+       FROM topic_state WHERE location_id = ?1`,
+    )
+    .bind(locationId)
+    .all<TopicStateRow>();
+  const map = new Map<TopicKey, TopicStateRow>();
+  for (const r of results ?? []) map.set(r.topic_key, r);
+  return map;
+}
+
+export async function setTopicState(
+  db: D1Database,
+  locationId: string,
+  topicKeyValue: TopicKey,
+  pushedAt: string,
+  fingerprint: string,
+): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO location_state (location_id, last_summary_uploaded) VALUES (?1, ?2)
-       ON CONFLICT(location_id) DO UPDATE SET last_summary_uploaded = excluded.last_summary_uploaded`,
+      `INSERT INTO topic_state (location_id, topic_key, last_pushed_at, last_fingerprint)
+       VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(location_id, topic_key) DO UPDATE SET
+         last_pushed_at = excluded.last_pushed_at,
+         last_fingerprint = excluded.last_fingerprint`,
     )
-    .bind(locationId, when)
+    .bind(locationId, topicKeyValue, pushedAt, fingerprint)
     .run();
 }

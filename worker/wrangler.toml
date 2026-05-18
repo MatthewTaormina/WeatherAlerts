@@ -12,9 +12,8 @@ database_name = "weather_alerts"
 database_id = "8e970b00-6d63-4c68-a3bc-b0569bb6bfbe"
 migrations_dir = "migrations"
 
-# R2 binding is commented out until R2 is enabled on the account and the
-# 'weather-archive' bucket is created. Re-enable both lines and redeploy
-# to turn on the 24h Markdown summary archive.
+# R2 binding commented out until R2 is enabled on the account.
+# Re-enable to turn on the /archive/<key> endpoint for serving stored summaries.
 # [[r2_buckets]]
 # binding = "ARCHIVE"
 # bucket_name = "weather-archive"
@@ -23,3 +22,9 @@ migrations_dir = "migrations"
 NTFY_BASE_URL = "https://ntfy.sh"
 EC_DATAMART_BASE = "https://dd.weather.gc.ca/today/citypage_weather"
 SNAPSHOT_RETENTION_DAYS = "14"
+# Prefix applied to every ntfy topic, e.g. '<prefix>-ajax-interval-6hr'.
+# Leave empty for no prefix.
+TOPIC_PREFIX = ""
+# Origin used to build user-facing links in notifications (e.g. archive URLs).
+# Override in .dev.vars for local development (your LAN IP so your phone can reach it).
+PUBLIC_BASE_URL = "https://weather-alerts-canada.matthew-taormina.workers.dev"

@@ -1,21 +1,22 @@
-import { SUMMARY_INTERVAL_MS, type Env } from "./config.js";
+import type { Env } from "./config.js";
 import { fetchForecast } from "./ec.js";
-import { detect } from "./deltas.js";
 import { pushNtfy } from "./notify.js";
-import { buildSummaryMarkdown, r2Key } from "./rollup.js";
 import { handleRequest } from "./api.js";
+import { buildBody } from "./bodies.js";
+import { halfSpanMs, MODES, PERIODS, topicKey, topicName, type Mode, type Period } from "./topics.js";
+import { shouldFireInterval } from "./schedule.js";
 import {
-  clearStaleAlerts,
-  getLastSummary,
-  insertAlert,
+  getAllTopicState,
+  insertHourlySnapshots,
   insertSnapshots,
+  latestHourlySnapshots,
   latestSnapshotsByDate,
   listActiveLocations,
-  openAlerts,
   pruneOldSnapshots,
-  setLastSummary,
-  updateAlertValue,
+  setTopicState,
   type LocationRow,
+  type SnapshotRow,
+  type HourlySnapshotRow,
 } from "./db.js";
 
 export default {
@@ -43,62 +44,99 @@ async function processLocation(env: Env, loc: LocationRow): Promise<void> {
   const now = new Date();
   const nowIso = now.toISOString();
 
-  const forecast = await fetchForecast(env.EC_DATAMART_BASE, loc.province, loc.site_code);
-  const latestByDate = await latestSnapshotsByDate(env.DB, loc.id);
-  const open = await openAlerts(env.DB, loc.id);
+  // 1. Pull the latest forecast (daily + hourly).
+  const forecast = await fetchForecast(env.EC_DATAMART_BASE, loc.province, loc.site_code, loc.timezone);
 
-  const { newEvents, corrections, snapshots } = detect(loc.id, forecast.days, latestByDate, open);
+  // 2. Persist snapshots so /api/locations and admin endpoints can read fresh data.
+  const dailyRows: SnapshotRow[] = forecast.days.map((d) => ({
+    location_id: loc.id,
+    forecast_date: d.forecast_date,
+    high_temp: d.high_temp,
+    low_temp: d.low_temp,
+    rain_mm: d.rain_mm,
+    snow_cm: d.snow_cm,
+    rain_pop: d.rain_pop,
+    snow_pop: d.snow_pop,
+    frost_predicted: d.frost_predicted,
+  }));
+  await insertSnapshots(env.DB, nowIso, dailyRows);
 
-  await insertSnapshots(env.DB, nowIso, snapshots);
+  const hourlyRows: HourlySnapshotRow[] = forecast.hours.map((h) => ({
+    location_id: loc.id,
+    valid_at: h.valid_at,
+    temp_c: h.temp_c,
+    lop_pct: h.lop_pct,
+    condition: h.condition,
+  }));
+  await insertHourlySnapshots(env.DB, nowIso, hourlyRows);
 
-  for (const ev of newEvents) {
-    const topic = topicFor(loc, ev.event_type);
-    await pushNtfy(env.NTFY_BASE_URL, topic, ev.message, {
-      title: `${loc.name}: ${ev.event_type}`,
-      tags: [ev.event_type],
-    });
-    await insertAlert(env.DB, loc.id, ev.event_type, ev.event_timestamp, ev.value, nowIso);
-  }
+  // 3. Build body inputs once.
+  const daily = await latestSnapshotsByDate(env.DB, loc.id);
+  const hourly = await latestHourlySnapshots(env.DB, loc.id);
+  const states = await getAllTopicState(env.DB, loc.id);
 
-  for (const c of corrections) {
-    const topic = topicFor(loc, c.event_type);
-    await pushNtfy(env.NTFY_BASE_URL, topic, c.message, {
-      title: `${loc.name}: ${c.event_type} correction`,
-      tags: [c.event_type, "warning"],
-      priority: 4,
-    });
-    await updateAlertValue(env.DB, c.alert_id, c.new_value, nowIso);
-  }
+  // 4. Iterate all 14 (mode, period) combinations and push when due.
+  for (const period of PERIODS) {
+    const body = buildBody(period, { location: loc, daily, hourly, now });
+    const fingerprint = await sha256(body);
 
-  await clearStaleAlerts(env.DB, loc.id, nowIso);
+    for (const mode of MODES) {
+      const key = topicKey(mode, period);
+      const state = states.get(key);
+      const shouldFire = decideFire(mode, period, body, fingerprint, state, now, loc.timezone);
+      if (!shouldFire) continue;
 
-  // 24h rollup
-  const last = await getLastSummary(env.DB, loc.id);
-  const lastMs = last ? Date.parse(last) : 0;
-  if (now.getTime() - lastMs >= SUMMARY_INTERVAL_MS) {
-    const freshByDate = new Map(snapshots.map((s) => [s.forecast_date, s]));
-    const md = buildSummaryMarkdown(loc, freshByDate, now);
-    if (env.ARCHIVE) {
-      const key = r2Key(loc.id, now);
-      await env.ARCHIVE.put(key, md, { httpMetadata: { contentType: "text/markdown" } });
-      await pushNtfy(env.NTFY_BASE_URL, `${loc.ntfy_topic_base}-summary`, `Daily summary: ${key}`, {
-        title: `${loc.name}: daily summary`,
-        tags: ["page_facing_up"],
-      });
-    } else {
-      // R2 not configured: push the summary body directly so subscribers still see it.
-      await pushNtfy(env.NTFY_BASE_URL, `${loc.ntfy_topic_base}-summary`, md, {
-        title: `${loc.name}: daily summary`,
-        tags: ["page_facing_up"],
-      });
+      const topic = topicName(env.TOPIC_PREFIX ?? "", loc.id, mode, period);
+      try {
+        await pushNtfy(env.NTFY_BASE_URL, topic, body, {
+          title: `${loc.name}: ${labelFor(mode, period)}`,
+          markdown: true,
+          tags: [mode, period],
+        });
+      } catch (err) {
+        console.error(`[${loc.id}] push ${topic} failed:`, err);
+        continue;
+      }
+      await setTopicState(env.DB, loc.id, key, nowIso, fingerprint);
     }
-    await setLastSummary(env.DB, loc.id, nowIso);
   }
 
+  // 5. Prune old snapshots.
   const retention = Number(env.SNAPSHOT_RETENTION_DAYS) || 14;
   await pruneOldSnapshots(env.DB, loc.id, retention);
 }
 
-function topicFor(loc: LocationRow, event: "frost" | "rain" | "snow"): string {
-  return `${loc.ntfy_topic_base}-${event}`;
+function decideFire(
+  mode: Mode,
+  period: Period,
+  _body: string,
+  fingerprint: string,
+  state: { last_pushed_at: string | null; last_fingerprint: string | null } | undefined,
+  now: Date,
+  timezone: string,
+): boolean {
+  if (mode === "interval") {
+    if (!shouldFireInterval(period, now, timezone)) return false;
+    // Don't re-fire within the same wall-clock hour.
+    if (state?.last_pushed_at) {
+      const sameHour = state.last_pushed_at.slice(0, 13) === now.toISOString().slice(0, 13);
+      if (sameHour) return false;
+    }
+    return true;
+  }
+  // mode === "next"
+  if (!state?.last_fingerprint) return true; // first ever push
+  if (state.last_fingerprint !== fingerprint) return true; // content changed
+  const lastMs = state.last_pushed_at ? Date.parse(state.last_pushed_at) : 0;
+  if (now.getTime() - lastMs >= halfSpanMs(period)) return true; // half-span heartbeat
+  return false;
+}
+
+function labelFor(mode: Mode, period: Period): string {
+  return mode === "interval" ? `${period} update` : `next ${period}`;
+}
+
+async function sha256(s: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }

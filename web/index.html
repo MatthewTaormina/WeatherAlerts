@@ -10,22 +10,13 @@
     <main>
       <h1>WeatherAlerts</h1>
       <p>
-        Pick a city and tap a topic to subscribe via the
-        <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a> web or mobile app.
+        Pick a city, a mode (<strong>interval</strong> fires on a schedule;
+        <strong>next</strong> fires on forecast change or every half-span), and a
+        time window. Tap to subscribe via the
+        <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a> app.
       </p>
       <div id="status">Loading…</div>
-      <table id="matrix" hidden>
-        <thead>
-          <tr>
-            <th>City</th>
-            <th>Daily summary</th>
-            <th>Frost</th>
-            <th>Rain</th>
-            <th>Snow</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
+      <div id="matrix"></div>
     </main>
     <script src="./app.js"></script>
   </body>
